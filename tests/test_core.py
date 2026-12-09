@@ -227,3 +227,25 @@ def test_unsupported_patient_reply_is_discarded():
 def test_devanagari_question_gets_the_case_file_sentence():
     r = RogiAgent(FakeEngine("मुझे नींद ठीक आती है")).reply(CASES["case03"], "आपकी नींद कैसी है? sleep", set())
     assert r.source == "case file"
+
+
+# ---------- "I think my answer was right"
+
+def test_flag_is_recorded_and_shown_to_the_teacher(tmp_path):
+    from vaidya.flags import load_flags, record_flag, render_flags
+    log = tmp_path / "flags.jsonl"
+    f = record_flag("case03", "vyadhi", "Vyadhi (diagnosis)", "Sthoulya | with Kapha medas", 0.0,
+                    "Sthoulya is another spelling", path=log)
+    assert f["status"] == "to review"
+    flags = load_flags(log)
+    assert len(flags) == 1 and flags[0]["answer"].startswith("Sthoulya")
+    table = render_flags(flags, {"case03": "Divya, 28 - weight gain"})
+    assert "Divya" in table and "0%" in table and "Sthoulya / with" in table  # pipes escaped
+
+
+def test_flag_write_failure_does_not_crash(tmp_path):
+    from vaidya.flags import record_flag
+    blocked = tmp_path / "a_file"
+    blocked.write_text("x")
+    f = record_flag("case01", "dosha", "Samprapti: Dosha", "vata", 0.5, path=blocked / "flags.jsonl")
+    assert f["status"] == "not saved"

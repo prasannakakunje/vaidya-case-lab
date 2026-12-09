@@ -12,6 +12,7 @@ import gradio as gr
 
 from vaidya.agents import ParikshaAgent, PramanaAgent, RogiAgent, compare
 from vaidya.cases import EXAMINATIONS, REASONING_FIELDS, load_cases
+from vaidya.flags import load_flags, record_flag, render_flags
 from vaidya.llm import Engine
 from vaidya.retrieval import PramanaLibrary
 
@@ -33,7 +34,7 @@ DISCLAIMER = ("For education only. All patients are simulated; do not use this t
 
 
 def new_state(case_id: str | None = None) -> dict:
-    return {"case": case_id, "revealed": [], "exams": [], "submitted": False}
+    return {"case": case_id, "revealed": [], "exams": [], "submitted": False, "answers": {}, "scores": {}}
 
 
 # ---------------------------------------------------------------- rendering
@@ -117,7 +118,7 @@ def start_case(case_id):
     chat = [{"role": "assistant", "content": ROGI.opening(case)}]
     blanks = [""] * len(REASONING_FIELDS)
     return (state, patient_card(case), chat, history_progress(case, []), [], render_exams(case, []),
-            "_Submit your assessment to see feedback._", *blanks)
+            "_Submit your assessment to see feedback._", gr.update(choices=[], value=None), "", *blanks)
 
 
 def ask_patient(question, chat, state, use_model):
@@ -143,14 +144,37 @@ def examine(selected, state):
 
 def submit(state, use_model, *answers):
     if not state.get("case"):
-        return "_Start a case first._", state
+        return "_Start a case first._", state, gr.update()
     case = CASES[state["case"]]
     filled = {k: v for (k, _), v in zip(REASONING_FIELDS, answers)}
     if not any(v.strip() for v in filled.values()):
-        return "_Fill in at least the diagnosis and the treatment plan before submitting._", state
+        return "_Fill in at least the diagnosis and the treatment plan before submitting._", state, gr.update()
     a = PARIKSHA.grade(case, filled, set(state["revealed"]), set(state["exams"]), use_model=use_model)
     state["submitted"] = True
-    return render_feedback(case, a), state
+    state["answers"] = {k: v for k, v in filled.items() if v.strip()}
+    state["scores"] = {r.field: r.score for r in a.fields}
+    flaggable = [(FIELD_LABELS[r.field], r.field) for r in a.fields if r.answered and r.score < 1]
+    return render_feedback(case, a), state, gr.update(choices=flaggable, value=None)
+
+
+def flag_answer(field_key, reason, state):
+    """Student thinks a field was graded wrongly: log it for the teacher."""
+    if not state.get("submitted"):
+        return "_Submit your assessment first._", reason, gr.update()
+    if not field_key:
+        return "_Choose the field you think was graded wrongly._", reason, gr.update()
+    label = FIELD_LABELS[field_key]
+    f = record_flag(state["case"], field_key, label, state["answers"].get(field_key, ""),
+                    state["scores"].get(field_key, 0.0), reason)
+    if f["status"] == "not saved":
+        return "_Sorry, the flag could not be saved. Please tell your teacher directly._", reason, gr.update()
+    msg = (f"**Thank you.** Your answer for *{label}* has been sent to your teacher for review. If the teacher "
+           "agrees, your wording will be accepted for every student from now on.")
+    return msg, "", teacher_flags()
+
+
+def teacher_flags() -> str:
+    return render_flags(load_flags(), {cid: c.title for cid, c in CASES.items()})
 
 
 def ask_pramana(question, use_model):
@@ -277,6 +301,14 @@ with gr.Blocks(title="vAIdya Case Lab", theme=THEME, css=CSS) as demo:
             submit_btn = gr.Button("Submit for examination", variant="primary")
         with gr.Tab("4 · Feedback"):
             feedback = gr.Markdown("_Submit your assessment to see feedback._")
+            with gr.Accordion("Think your answer was right? Flag it for your teacher", open=False):
+                flag_dd = gr.Dropdown(choices=[], value=None, label="Which field was graded wrongly?")
+                flag_reason = gr.Textbox(label="Why do you think your answer was right? (optional)",
+                                         placeholder="e.g. 'Sthoulya' is another spelling of 'Sthaulya'")
+                flag_btn = gr.Button("I think my answer was right")
+                flag_msg = gr.Markdown()
+            with gr.Accordion("Teacher review: flagged answers", open=False):
+                flag_table = gr.Markdown(teacher_flags)
         with gr.Tab("Ask the Pramana library"):
             pq = gr.Textbox(label="Ask about a concept, a disease or a treatment principle",
                             placeholder="e.g. What is the chikitsa sutra of Amavata?")
@@ -298,11 +330,13 @@ with gr.Blocks(title="vAIdya Case Lab", theme=THEME, css=CSS) as demo:
         with gr.Tab("About & safety"):
             gr.Markdown(ABOUT)
 
-    start_btn.click(start_case, case_dd, [state, card, chat, progress, exams, findings, feedback, *boxes])
+    start_btn.click(start_case, case_dd,
+                    [state, card, chat, progress, exams, findings, feedback, flag_dd, flag_msg, *boxes])
     ask_btn.click(ask_patient, [q, chat, state, use_model], [chat, q, progress, state])
     q.submit(ask_patient, [q, chat, state, use_model], [chat, q, progress, state])
     exam_btn.click(examine, [exams, state], [findings, state])
-    submit_btn.click(submit, [state, use_model, *boxes], [feedback, state])
+    submit_btn.click(submit, [state, use_model, *boxes], [feedback, state, flag_dd])
+    flag_btn.click(flag_answer, [flag_dd, flag_reason, state], [flag_msg, flag_reason, flag_table])
     p_btn.click(ask_pramana, [pq, use_model], p_out)
     pq.submit(ask_pramana, [pq, use_model], p_out)
     c_btn.click(run_compare, cq, [c_plain, c_ground])
