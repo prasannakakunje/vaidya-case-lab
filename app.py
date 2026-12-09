@@ -178,7 +178,11 @@ def render_grounded(r) -> str:
     if r.answer:
         out.append(f"{r.answer}")
     else:
-        out.append("_Only the verses are shown: the model's answer was not supported by them, or the model is not loaded._")
+        if ENGINE.ready:
+            out.append("_AyurParam's own summary was withheld: it went beyond what these verses say. "
+                       "The verses themselves are shown instead._")
+        else:
+            out.append("_The language model is not loaded, so the verses are shown on their own._")
     out.append("**Pramana** _(attached by the system, not written by the model)_")
     out += [v.as_markdown(i + 1) for i, v in enumerate(r.verses)]
     return "\n\n".join(out)
