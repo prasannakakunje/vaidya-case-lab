@@ -38,6 +38,15 @@ DIAGNOSTIC_WORDS = ["vata", "pitta", "kapha", "dosha", "samprapti", "nidana", "d
 GREETINGS = ["hello", "hi", "namaste", "namaskara", "good morning", "good evening", "namaskar"]
 
 
+PATIENT_SUPPORT = 0.4  # share of the reply's content words that must come from the case file
+
+
+def _strip_speaker(text: str, name: str) -> str:
+    """Remove a leading speaker label such as 'Divya:' or 'Patient:'."""
+    first = name.split()[0] if name else "Patient"
+    return re.sub(rf"^\s*(?:{re.escape(first)}|{re.escape(name)}|Patient|Rogi)\s*:\s*", "", text.strip(), flags=re.I)
+
+
 @dataclass
 class PatientReply:
     text: str
@@ -64,7 +73,9 @@ class RogiAgent:
         base = " ".join(f.text for f in facts)
         new = [f.id for f in facts if f.id not in revealed]
         lang = reply_language(q)
-        if use_model and self.engine.ready:
+        # Replies in Hindi or Kannada script cannot be checked against the English case file,
+        # so for those the faculty's own sentence is shown.
+        if use_model and self.engine.ready and lang == "en":
             spoken = self._speak(case, q, facts, lang)
             if spoken:
                 return PatientReply(spoken, new, "AyurParam")
@@ -72,21 +83,27 @@ class RogiAgent:
 
     def _speak(self, case: Case, question: str, facts: list[Fact], lang: str) -> str | None:
         p = case.patient
-        lang_line = {"hi": " Answer in simple Hindi.", "kn": ""}.get(lang, "")
+        lang_line = ""
         context = (f"You are {p['name']}, a {p['age']}-year-old {p['occupation'].lower()} visiting an Ayurveda OPD. "
                    f"Reply to the doctor as this patient, in one or two short sentences of everyday language, "
                    f"saying only this: \"{' '.join(f.text for f in facts)}\" Do not add anything else. "
                    f"Never name a disease, dosha or diagnosis.{lang_line}")
         out = self.engine.generate(build_prompt(f"Doctor: {question}", context), max_tokens=90, temperature=0.5)
+        out = _strip_speaker(out or "", p["name"])
         return out if out and self._faithful(out, case, facts) else None
 
     @staticmethod
     def _faithful(text: str, case: Case, facts: list[Fact]) -> bool:
         if len(words(text)) < 3 or len(words(text)) > 80 or is_repetitive(text):
             return False
+        if text.rstrip().endswith(("...", "\u2026")):
+            return False  # cut off mid-sentence
         if any(contains_phrase(text, w) for w in DIAGNOSTIC_WORDS + [case.disease]):
             return False
         source = " ".join(f.text for f in facts)
+        # The reply must say what the case file says: most of its content words must come from it.
+        if support_score(text, source) < PATIENT_SUPPORT:
+            return False
         # Every number the patient says must be in the case file (no invented durations or values).
         return all(n in source for n in re.findall(r"\d+(?:\.\d+)?", text))
 

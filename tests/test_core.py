@@ -196,3 +196,34 @@ def test_looping_output_is_detected_cut_and_rejected():
     assert r.source == "case file"
     agent = PramanaAgent(FakeEngine(loop), LIB)
     assert agent.ask("What is the chikitsa sutra of Amavata?").answer is None
+
+
+# ---------- found in the live Colab run, 9 Dec 2026
+
+def test_ou_spelling_is_folded():
+    # A student wrote 'Sthoulya'; the reference concept is 'sthaulya'.
+    assert contains_phrase("Sthoulya with Kapha medas", "sthaulya")
+    assert contains_phrase("gourava in the body", "gaurava")
+
+
+def test_garbled_hinglish_patient_reply_is_discarded():
+    garbled = FakeEngine("Divya: Aapke liye nahi, isse aise hi bhi lagta hoga ki...")
+    r = RogiAgent(garbled).reply(CASES["case03"], "Aapki neend kaisi hai?", set())
+    assert r.source == "case file" and "sleep after lunch" in r.text
+
+
+def test_speaker_label_is_removed_from_a_faithful_reply():
+    eng = FakeEngine("Divya: I work from home and sit 10 to 12 hours, with no exercise, and I sleep after lunch.")
+    r = RogiAgent(eng).reply(CASES["case03"], "How do you sleep?", set())
+    assert r.source == "AyurParam" and not r.text.lower().startswith("divya")
+
+
+def test_unsupported_patient_reply_is_discarded():
+    off_topic = FakeEngine("I enjoy reading novels and travelling with friends on weekends.")
+    r = RogiAgent(off_topic).reply(CASES["case03"], "How do you sleep?", set())
+    assert r.source == "case file"
+
+
+def test_devanagari_question_gets_the_case_file_sentence():
+    r = RogiAgent(FakeEngine("मुझे नींद ठीक आती है")).reply(CASES["case03"], "आपकी नींद कैसी है? sleep", set())
+    assert r.source == "case file"

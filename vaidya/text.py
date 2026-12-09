@@ -13,6 +13,7 @@ from rapidfuzz import fuzz
 
 # Common romanisation variants of Sanskrit sounds, folded to one form.
 _FOLDS = [
+    (r"ou", "au"),  # 'sthoulya' = 'sthaulya', 'gourava' = 'gaurava'
     (r"aa", "a"), (r"ee", "i"), (r"ii", "i"), (r"oo", "u"), (r"uu", "u"),
     (r"sh", "s"), (r"ṣ", "s"), (r"ś", "s"),
     (r"th", "t"), (r"dh", "d"), (r"bh", "b"), (r"gh", "g"), (r"kh", "k"),
